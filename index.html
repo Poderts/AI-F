@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>代码地下城</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 标题场景 -->
+  <div id="menu" class="screen">
+    <h1>代码地下城</h1>
+    <p class="sub">CODE DUNGEON · 击败三层 BUG，修复系统</p>
+    <canvas id="titleCv" width="288" height="52"></canvas>
+    <div class="btns">
+      <button id="btnContinue">继续游戏</button>
+      <button id="btnNew">新游戏</button>
+    </div>
+    <p class="tip">方向键 / WASD 移动 · 撞击或点击相邻怪物攻击<br>点击背包（或按 1-8）使用道具 · 清空房间怪物后门会开启</p>
+  </div>
+
+  <!-- 游戏场景 -->
+  <div id="game" class="hidden">
+    <div id="topbar" class="panel">
+      <div id="layerBox"><b id="layerTxt"></b><div id="roomDots"></div></div>
+      <div class="bars">
+        <div class="bar hp"><i id="hpFill"></i><span id="hpTxt"></span></div>
+        <div class="bar mp"><i id="mpFill"></i><span id="mpTxt"></span></div>
+        <div class="bar xp"><i id="xpFill"></i><span id="xpTxt"></span></div>
+      </div>
+      <div id="stat"><span id="lvTxt"></span><span id="atkTxt"></span></div>
+      <button id="btnTal">天赋(T) <b id="tpBadge"></b></button>
+      <button id="btnMenu">返回首页</button>
+    </div>
+    <div id="main">
+      <div id="left">
+        <canvas id="cv" width="720" height="528"></canvas>
+        <div id="hud"><div id="skills"></div><div id="pots"></div></div>
+      </div>
+      <div id="logBox" class="panel"><div class="ptitle">战斗日志</div><div id="log"></div></div>
+    </div>
+  </div>
+
+  <!-- 过场卡片：层间结算 / 通关 / 失败 -->
+  <div id="over" class="screen hidden">
+    <h2 id="overTitle"></h2>
+    <p id="overMsg"></p>
+    <button id="btnAgain"></button>
+  </div>
+
+  <!-- 升级三选一 -->
+  <div id="pick" class="screen hidden">
+    <h2 id="pickTitle"></h2>
+    <div id="pickCards" class="cards"></div>
+    <p class="tip">点击卡片或按 1-3 选择</p>
+  </div>
+
+  <!-- 天赋面板 -->
+  <div id="talent" class="screen hidden">
+    <h2>天赋</h2>
+    <p id="tpTxt"></p>
+    <div id="talCards" class="cards"></div>
+    <button id="talClose">关闭 (T)</button>
+  </div>
+
+  <!-- 转场黑幕 -->
+  <div id="fade"></div>
+
+  <script src="data.js"></script>
+  <script src="save.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
