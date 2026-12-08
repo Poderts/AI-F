@@ -945,11 +945,47 @@ $('talClose').onclick = closeTalent;
 function initMenu() {
   $('btnContinue').disabled = !hasSave();
   var c = $('titleCv').getContext('2d');
-  c.clearRect(0, 0, 288, 52);
-  drawSprite(c, SPR_PLAYER, PAL_PLAYER, 0, 2, 4, false);
-  drawSprite(c, SPR_BUG, PAL_BUG, 80, 2, 4, true);
-  drawSprite(c, SPR_ERR, PAL_ERR, 152, 2, 4, true);
-  drawSprite(c, SPR_BOSS, PAL_BOSS, 224, 2, 4, true);
+  c.clearRect(0, 0, 360, 150);
+  // 砖墙背景
+  c.fillStyle = '#2b2d4a'; c.fillRect(0, 0, 360, 150);
+  for (var by = 0; by < 100; by += 12) {
+    for (var bx = -((by / 12) % 2) * 15; bx < 360; bx += 30) {
+      c.fillStyle = (bx + by) % 60 === 0 ? '#3a3d62' : '#343659';
+      c.fillRect(bx + 1, by + 1, 28, 10);
+      c.fillStyle = '#4a4e78'; c.fillRect(bx + 1, by + 1, 28, 1);
+    }
+  }
+  // 地板
+  for (var fx = 0; fx < 360; fx += 20) {
+    for (var fy = 100; fy < 150; fy += 10) {
+      c.fillStyle = ((fx / 20 + fy / 10) % 2) ? '#4b4f7a' : '#41456b';
+      c.fillRect(fx, fy, 20, 10);
+    }
+  }
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(0, 100, 360, 3);
+  // 火把与光晕
+  [40, 320].forEach(function (tx) {
+    var g = c.createRadialGradient(tx, 40, 2, tx, 40, 70);
+    g.addColorStop(0, 'rgba(255,170,60,.45)'); g.addColorStop(1, 'rgba(255,170,60,0)');
+    c.fillStyle = g; c.fillRect(tx - 70, 0, 140, 140);
+    c.fillStyle = '#6b4423'; c.fillRect(tx - 2, 44, 4, 14);
+    c.fillStyle = '#ff9f1c'; c.fillRect(tx - 4, 32, 8, 12);
+    c.fillStyle = '#ffd166'; c.fillRect(tx - 2, 35, 4, 7);
+  });
+  // 中间的门
+  c.fillStyle = '#0d0d1a'; c.fillRect(160, 20, 40, 80);
+  c.fillStyle = '#6b4423'; c.fillRect(163, 24, 34, 76);
+  c.fillStyle = '#8a5a2b'; c.fillRect(166, 28, 28, 72);
+  c.fillStyle = '#ffd166'; c.fillRect(186, 62, 4, 4);
+  // 角色：主角、小怪、精英怪，门后BOSS
+  drawSprite(c, SPR_BOSS, PAL_BOSS, 144, 16, 6, false);
+  drawSprite(c, SPR_PLAYER, PAL_PLAYER, 70, 62, 5, false);
+  drawSprite(c, SPR_BUG, PAL_BUG, 240, 78, 3, true);
+  drawSprite(c, SPR_ERR, PAL_ERR, 280, 66, 4, true);
+  // 暗角
+  var v = c.createRadialGradient(180, 75, 60, 180, 75, 230);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.6)');
+  c.fillStyle = v; c.fillRect(0, 0, 360, 150);
 }
 
 initMenu();

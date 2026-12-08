@@ -8,14 +8,29 @@
 <body>
   <!-- 标题场景 -->
   <div id="menu" class="screen">
-    <h1>代码地下城</h1>
-    <p class="sub">CODE DUNGEON · 击败三层 BUG，修复系统</p>
-    <canvas id="titleCv" width="288" height="52"></canvas>
-    <div class="btns">
-      <button id="btnContinue">继续游戏</button>
-      <button id="btnNew">新游戏</button>
+    <div id="menuIn">
+      <h1>代码地下城</h1>
+      <p class="sub">CODE DUNGEON · 击败三层 BUG，修复系统</p>
+      <canvas id="titleCv" width="360" height="150"></canvas>
+      <div class="btns">
+        <button id="btnContinue">继续游戏</button>
+        <button id="btnNew">新游戏</button>
+      </div>
+      <div class="intro">
+        <div class="panel box"><h3>🎯 游戏目标</h3>
+          <p>深入三层地牢，逐层击败「系统崩溃怪」BOSS，修复整个系统。生命归零即失败。</p></div>
+        <div class="panel box"><h3>🚪 逐房间推进</h3>
+          <p>每层有 4 个房间：战斗、陷阱/战斗、宝箱、BOSS。清空怪物后上方的门开启，走进去进入下一个房间。</p></div>
+        <div class="panel box"><h3>⚔ 战斗与敌人</h3>
+          <p>回合制：你行动一步，敌人也行动一步。Bug 虫、报错怪会自动逼近；踩到陷阱会扣血，宝箱可开出药水。</p></div>
+        <div class="panel box"><h3>✨ 升级选技能</h3>
+          <p>升级时三选一：学习新技能或强化已有技能。技能放在下方 4 个固定槽，消耗蓝量并有冷却，普通攻击不耗蓝。</p></div>
+        <div class="panel box"><h3>🌟 天赋</h3>
+          <p>偶数级和通关一层获得天赋点，可加点攻击、生命、回蓝、暴击、冷却缩减，自己取舍搭配。</p></div>
+        <div class="panel box"><h3>🎮 操作方法</h3>
+          <p>方向键/WASD 移动，撞击或点击相邻怪物攻击；1-4 施放技能；Q 血瓶、E 蓝瓶；T 打开天赋。进度自动存档。</p></div>
+      </div>
     </div>
-    <p class="tip">方向键 / WASD 移动 · 撞击或点击相邻怪物攻击<br>点击背包（或按 1-8）使用道具 · 清空房间怪物后门会开启</p>
   </div>
 
   <!-- 游戏场景 -->
