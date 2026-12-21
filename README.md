@@ -47,8 +47,8 @@ AI 辅助应用毕设 / 课程设计：一个纯前端、单机的像素复古�
 **方式一：本地存档模式（离线）**
 直接双击 `index.html` 用浏览器打开即可游玩。排行榜和存档使用浏览器 localStorage，功能完整。
 
-**方式二：排行榜模式（推荐答辩演示）**
-1. 安装 Node.js（建议 18+），本项目不需要 `npm install`。
+**方式二：排行榜模式**
+1. 安装 Node.js `npm install`。
 2. 在项目根目录执行 `node server.js`。
 3. 浏览器访问 `http://localhost:3000`。
 4. 如需换端口：`PORT=8080 node server.js`（Windows 用 `set PORT=8080 && node server.js`）。
