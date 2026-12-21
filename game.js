@@ -174,21 +174,58 @@ function itemAt(x, y) {
 }
 
 // ---------- 游戏流程 ----------
+// 新游戏：先选职业
 function newGame() {
+  modal = 'cls';
+  var box = $('clsCards');
+  box.innerHTML = '';
+  Object.keys(CLASSES).forEach(function (k, i) {
+    var c = CLASSES[k], d = document.createElement('div');
+    d.className = 'card';
+    d.innerHTML = '<em>' + (i + 1) + '</em><canvas width="48" height="48"></canvas><b>' + c.name + '</b><span>生命 ' + c.hp + ' · 蓝量 ' + c.mp + ' · 攻击 ' + c.atk + (c.crit ? ' · 暴击+' + c.crit * 100 + '%' : '') + '<br>攻击距离 ' + c.range + ' 格（上下左右）<br>初始技能：' + SKILLS[c.start].name + '<br>' + c.tip + '</span>';
+    drawSprite(d.querySelector('canvas').getContext('2d'), SPR_PLAYER, c.pal, 0, 0, 4, false);
+    d.onclick = function () { pickClass(k); };
+    box.appendChild(d);
+  });
+  $('cls').classList.remove('hidden');
+}
+
+// 选定职业，初始化游戏
+function pickClass(k) {
+  $('cls').classList.add('hidden');
+  modal = '';
+  var c = CLASSES[k];
   clearSave();
-  G = { layer: 1, player: JSON.parse(JSON.stringify(PLAYER_INIT)), pot: { hp: 1, mp: 1 }, skills: { smash: 1 }, slots: ['smash'], cd: {}, tal: {}, tp: 0, picks: 0, shield: 0, mpAcc: 0, logs: [], kills: 0, turn: 0, pillars: 0, pFlash: 0 };
+  G = { layer: 1, cls: k, player: JSON.parse(JSON.stringify(PLAYER_INIT)), pot: { hp: 1, mp: 1 }, skills: {}, slots: [], cd: {}, tal: {}, buffs: {}, venom: 0, dodge: 0, combo: 0, tp: 0, picks: 0, shield: 0, logs: [], kills: 0, turn: 0, pillars: 0, pFlash: 0 };
+  G.skills[c.start] = 1;
+  G.slots.push(c.start);
+  G.player.cls = k;
+  G.player.face = [1, 0];
+  G.player.maxHp = c.hp; G.player.hp = c.hp;
+  G.player.maxMp = c.mp; G.player.mp = c.mp;
+  G.player.atk = c.atk;
   G.player.x = 7; G.player.y = 9;
   G.rooms = makeRooms();
   $('log').innerHTML = '';
+  log('你选择了职业：' + c.name + '（攻击距离 ' + c.range + ' 格）', 'log-good');
   $('menu').classList.add('hidden');
   layerCard('');
 }
 
 function continueGame() {
-  var s = loadGame();
-  if (!s) return;
+  // 优先读云端存档；后端不可用或云端无档时由 api.js 自动回退本地，均不会抛错
+  CD_API.cloudLoad().then(function (s) {
+    if (!s) return;
+    applyLoadedSave(s);
+  });
+}
+
+// 把读到的存档装进游戏（云端/本地来源统一在此处理）
+function applyLoadedSave(s) {
   G = s;
   G.pFlash = 0;
+  if (G.combo === undefined) G.combo = 0;
+  if (!G.logs) G.logs = [];
   G.enemies && G.enemies.forEach(function (e) { e.flash = 0; setPos(e); });
   setPos(G.player);
   $('log').innerHTML = '';
@@ -212,7 +249,10 @@ function startPlay() {
   refreshUI();
 }
 
-function saveNow() { saveGame(G); }
+function saveNow() {
+  saveGame(G);
+  try { CD_API.cloudSave(G); } catch (e) {} // 云端备份，后端不可用时静默跳过
+}
 
 // 回到标题
 function toMenu() {
@@ -227,6 +267,18 @@ function toMenu() {
 function gameOver(win) {
   playing = false;
   clearSave();
+  // 提交排行榜记录（api.js 内部已兜错，后端不可用时自动回退本地榜单）
+  var nick = ($('playerName') && $('playerName').value.trim()) || '玩家';
+  try { localStorage.setItem('code_dungeon_player', nick); } catch (e) {}
+  CD_API.submitRanking({
+    name: nick,
+    cls: CLASSES[G.cls].name,
+    win: win,
+    floor: G.layer,
+    level: G.player.level,
+    kills: G.kills,
+    turn: G.turn
+  });
   setTimeout(function () {
     var msg = '击败敌人 ' + G.kills + ' 个 · 等级 Lv.' + G.player.level;
     if (win) showCard('🎉 通关成功！', '系统崩溃怪已被修复，代码世界恢复和平！\n' + msg, '回到首页', function () { changeScene(toMenu); });
@@ -240,6 +292,7 @@ function tryMove(dx, dy) {
   var p = G.player;
   if (dx < 0) p.flip = true;
   if (dx > 0) p.flip = false;
+  p.face = [dx, dy];
   var nx = p.x + dx, ny = p.y + dy;
   if (nx < 0 || ny < 0 || nx >= MAP_W || ny >= MAP_H) return;
   var t = G.map[ny][nx];
@@ -266,19 +319,42 @@ function tryMove(dx, dy) {
   endTurn();
 }
 
-// 玩家受伤：数字、闪烁、震屏
-function hurtPlayer(d) {
+// 玩家受伤：数字、闪烁、震屏；byEnemy 为 true 时被敌人命中，连击清零
+function hurtPlayer(d, byEnemy) {
   var p = G.player;
+  if (byEnemy && G.combo > 0) {
+    G.combo = 0;
+    floatText(p.px + TILE / 2, p.py - 20, '连击中断', '#8d99ae', 12);
+    log('被击中，连击中断', 'log-sys');
+  }
   if (G.shield > 0) {
     var ab = Math.min(G.shield, d);
     G.shield -= ab; d -= ab;
     floatText(p.px + TILE / 2, p.py + 10, '格挡' + ab, '#9ad1ff', 16);
     if (d <= 0) return;
   }
+  // 玩家受伤火花
   p.hp -= d;
   G.pFlash = performance.now();
   shakeT = G.pFlash;
+  sparks(p.px + TILE / 2, p.py + TILE / 2, '#ff6b8a', 8);
   floatText(p.px + TILE / 2, p.py, '-' + d, '#ff6b8a', 20);
+}
+
+// 回蓝：飘字 + 日志
+function gainMp(n, why) {
+  var p = G.player;
+  if (p.mp >= p.maxMp) return;
+  p.mp = Math.min(p.maxMp, p.mp + n);
+  floatText(p.px + TILE / 2, p.py - 16, '+' + n + 'MP', '#4cc9f0', 14);
+  log(why + ' +' + n, 'log-sys');
+}
+
+// 普攻命中攒 1 点连击（上限 5）
+function gainCombo() {
+  G.combo = Math.min(COMBO_MAX, G.combo + 1);
+  floatText(G.player.px + TILE / 2, G.player.py - 28, '连击 x' + G.combo, '#ff9f1c', 12);
+  log('连击 x' + G.combo, 'log-hit');
 }
 
 function pickUp(it) {
@@ -299,30 +375,116 @@ function openChest(ch) {
   endTurn();
 }
 
-// 对敌人造成伤害 mult 为倍率，含暴击
+// 对敌人造成伤害 mult 为倍率，含暴击；附加淬毒、吸血、会心增益
 function hit(e, mult, tag) {
   var p = G.player;
   var dmg = Math.round((p.atk + rnd(3)) * mult);
-  var crit = Math.random() < 0.05 + 0.1 * (G.tal.crit || 0);
+  if (G.venom > 0) {
+    var vd = Math.round(dmg * 0.6);
+    dmg += vd;
+    floatText(e.px + TILE / 2, e.py - 14, '毒 -' + vd, '#80ed99', 14);
+  }
+  var crit = Math.random() < 0.05 + 0.1 * (G.tal.crit || 0) + (CLASSES[p.cls].crit || 0) + 0.08 * (G.buffs.critb || 0);
   if (crit) dmg *= 2;
   e.hp -= dmg;
   e.flash = performance.now();
+  sparks(e.px + TILE / 2, e.py + TILE / 2, crit ? '#ffb703' : '#ffffff', crit ? 14 : 7);
+  if (crit) shakeT = performance.now();
+  if (G.buffs.leech) {
+    var lc = 3 * G.buffs.leech;
+    p.hp = Math.min(p.maxHp, p.hp + lc);
+    floatText(p.px + TILE / 2, p.py - 10, '+' + lc, '#06d6a0', 12);
+  }
   floatText(e.px + TILE / 2, e.py, (crit ? '暴击 ' : '') + '-' + dmg, crit ? '#ffb703' : (tag ? '#9ad1ff' : '#ffffff'), crit ? 24 : 18);
   log((tag || '你攻击') + ' ' + ENEMY_TYPES[e.type].name + '，造成 ' + dmg + ' 伤害' + (crit ? '（暴击）' : ''), 'log-hit');
   if (e.hp <= 0) killEnemy(e);
 }
 
+// 普攻命中：攒连击并回蓝（无自然回蓝，普攻是主要回蓝手段）
+function basicHit(e) {
+  hit(e, 1);
+  gainCombo();
+  gainMp(ATK_MP, '普攻回蓝');
+}
+
 // 普通攻击：不耗蓝
 function attack(e) {
   lunge(G.player, e.x, e.y);
-  hit(e, 1);
+  basicHit(e);
   endTurn();
+}
+
+// 攻击键（空格/J）：朝面朝方向上下左右直线攻击，射程随职业
+function directionalAttack() {
+  if (!playing || busy || modal) return;
+  var p = G.player, cls = CLASSES[p.cls];
+  var f = p.face || [1, 0];
+  for (var i = 1; i <= cls.range; i++) {
+    var x = p.x + f[0] * i, y = p.y + f[1] * i;
+    if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) break;
+    if (G.map[y][x] === T_WALL) break;
+    var e = enemyAt(x, y);
+    if (e) {
+      if (p.cls === 'archer' && i > 1) projFx(p, e);
+      lunge(G.player, e.x, e.y);
+      basicHit(e);
+      endTurn();
+      return;
+    }
+  }
+  floatText(p.px + TILE / 2, p.py - 6, '挥空', '#8d99ae', 14);
+  log('前方射程内没有目标', 'log-sys');
+}
+
+// 弓箭手的箭矢飞行特效
+function projFx(p, e) {
+  fx.push({ proj: 1, life: 180, t: performance.now(), x0: p.px + TILE / 2, y0: p.py + TILE / 2, x1: e.px + TILE / 2, y1: e.py + TILE / 2 });
 }
 
 // 技能等级对应的威力倍率
 function skillPow(id) { return 1 + 0.35 * (G.skills[id] - 1); }
 // 技能冷却：3级-1，天赋再减
 function skillCd(id) { return Math.max(1, SKILLS[id].cd - (G.skills[id] >= 3 ? 1 : 0) - (G.tal.cdr || 0)); }
+// 已解锁的技能槽数：Lv1/3/5/7 各解锁 1 个
+function slotCount() { return Math.min(4, 1 + Math.floor((G.player.level - 1) / 2)); }
+// 面朝方向上扫描，返回直线上命中的信息；stopAtWall 为 true 时遇墙停止
+function lineScan(f, maxR, stopAtWall) {
+  var p = G.player, found = [];
+  for (var d = 1; d <= maxR; d++) {
+    var x = p.x + f[0] * d, y = p.y + f[1] * d;
+    if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) break;
+    var t = G.map[y][x];
+    if (t === T_WALL || chestAt(x, y)) break;
+    var e = enemyAt(x, y);
+    if (e) { found.push(e); if (!stopAtWall) continue; break; }
+  }
+  return found;
+}
+
+// 沿方向逐格检查：遇到墙/门/敌人/宝箱就停下，返回最远的可落脚格（陷阱格不落脚，但可越过）
+function dashDest(fx, fy, maxD) {
+  var p = G.player, dest = null;
+  for (var d = 1; d <= maxD; d++) {
+    var x = p.x + fx * d, y = p.y + fy * d;
+    if (x < 0 || y < 0 || x >= MAP_W || y >= MAP_H) break;
+    var t = G.map[y][x];
+    if (t === T_WALL || t === T_DOOR || enemyAt(x, y) || chestAt(x, y)) break;
+    if (t !== T_TRAP) dest = { x: x, y: y };
+  }
+  return dest;
+}
+
+// 技能位移落地后：踩陷阱受伤、拾取脚下道具
+function arrive() {
+  var p = G.player;
+  if (G.map[p.y][p.x] === T_TRAP) {
+    var d = 5 + G.layer * 2;
+    hurtPlayer(d);
+    log('踩到陷阱，受到 ' + d + ' 点伤害！', 'log-hurt');
+  }
+  var it = itemAt(p.x, p.y);
+  if (it) pickUp(it);
+}
 
 // 在范围内找敌人，r 为曼哈顿距离，diag 为 true 时含斜角
 function nearEnemies(r, diag) {
@@ -336,35 +498,87 @@ function nearEnemies(r, diag) {
 // 释放第 i 个技能槽的技能
 function castSkill(i) {
   if (!playing || busy || modal) return;
+  if (i >= slotCount()) { log('该技能槽还未解锁（Lv.' + (i * 2 + 1) + ' 解锁）', 'log-sys'); return; }
   var id = G.slots[i];
   if (!id) return;
-  var s = SKILLS[id], p = G.player, pw = skillPow(id), list;
+  var s = SKILLS[id], p = G.player, pw = skillPow(id), cls = CLASSES[p.cls], f, list, e, d, x, y, dest;
   if (G.cd[id] > 0) { log(s.name + ' 冷却中（' + G.cd[id] + '回合）', 'log-sys'); return; }
   if (p.mp < s.cost) { log('蓝量不足，' + s.name + ' 需要 ' + s.cost, 'log-sys'); return; }
+  // 消耗连击点的技能：点数不足时不可施放
+  if (s.cb && G.combo < s.cb) { log(s.name + ' 需要 ' + s.cb + ' 点连击（当前 ' + G.combo + '），先普攻攒点', 'log-sys'); return; }
+  // 连击增伤：每 1 点连击 +10%，上限 +50%（只对伤害类技能生效）
+  var cmb = s.cb ? 1 + Math.min(G.combo, COMBO_MAX) * 0.1 : 1;
+  // ---- 战士 ----
   if (id === 'smash') {
     list = nearEnemies(1, false);
     if (!list.length) { log('重击需要相邻的敌人', 'log-sys'); return; }
-    lunge(p, list[0].x, list[0].y); hit(list[0], 2.2 * pw, '重击');
+    lunge(p, list[0].x, list[0].y); hit(list[0], 2.2 * pw * cmb, '重击');
   } else if (id === 'nova') {
     list = nearEnemies(1, true);
     if (!list.length) { log('旋风斩周围没有敌人', 'log-sys'); return; }
-    list.forEach(function (e) { hit(e, 1.2 * pw, '旋风斩'); });
+    list.forEach(function (n) { hit(n, 1.2 * pw * cmb, '旋风斩'); });
     fx.push({ x: p.px + TILE / 2, y: p.py + TILE / 2, txt: '◎', color: '#ffd166', size: 60, t: performance.now() });
-  } else if (id === 'bolt') {
-    list = nearEnemies(5, false);
-    if (!list.length) { log('射程内没有敌人', 'log-sys'); return; }
-    hit(list[0], 1.6 * pw, '代码弹');
-  } else if (id === 'heal') {
-    if (p.hp >= p.maxHp) { log('生命已满', 'log-sys'); return; }
-    var h = Math.round((8 + p.maxHp * 0.2) * pw);
-    p.hp = Math.min(p.maxHp, p.hp + h);
-    floatText(p.px + TILE / 2, p.py, '+' + h, '#06d6a0', 22);
-    log('治疗恢复 ' + h + ' 点生命', 'log-good');
   } else if (id === 'shield') {
     G.shield = Math.max(G.shield, Math.round(12 * pw));
     floatText(p.px + TILE / 2, p.py, '护盾 ' + G.shield, '#9ad1ff', 20);
     log('获得 ' + G.shield + ' 点护盾', 'log-good');
+  } else if (id === 'charge') {
+    f = p.face || [1, 0];
+    list = lineScan(f, 3, true);
+    if (!list.length) { log('冲锋射程内没有敌人', 'log-sys'); return; }
+    e = list[0];
+    d = Math.abs(e.x - p.x) + Math.abs(e.y - p.y);
+    if (d > 1) { p.x = e.x - f[0]; p.y = e.y - f[1]; arrive(); }
+    lunge(p, e.x, e.y); hit(e, 1.8 * pw * cmb, '冲锋');
+  } else if (id === 'heal') {
+    d = Math.round((8 + p.maxHp * 0.2) * pw);
+    p.hp = Math.min(p.maxHp, p.hp + d);
+    floatText(p.px + TILE / 2, p.py, '+' + d, '#06d6a0', 22);
+    log('施放治疗，恢复 ' + d + ' 点生命', 'log-good');
+  // ---- 刺客 ----
+  } else if (id === 'backstab') {
+    list = nearEnemies(1, false);
+    if (!list.length) { log('背刺需要相邻的敌人', 'log-sys'); return; }
+    lunge(p, list[0].x, list[0].y); hit(list[0], 2.6 * pw * cmb, '背刺');
+  } else if (id === 'shadow') {
+    f = p.face || [1, 0];
+    dest = dashDest(f[0], f[1], 3);
+    if (!dest) { log('前方没有可以落脚的位置', 'log-sys'); return; }
+    floatText(p.px + TILE / 2, p.py - 6, '暗影步', '#9d4edd', 16);
+    p.x = dest.x; p.y = dest.y; arrive();
+  } else if (id === 'venom') {
+    G.venom = 3;
+    floatText(p.px + TILE / 2, p.py - 6, '淬毒', '#80ed99', 16);
+    log('武器淬毒，3回合内攻击附加 60% 毒伤', 'log-good');
+  } else if (id === 'dodge') {
+    G.dodge = 2;
+    floatText(p.px + TILE / 2, p.py - 6, '闪避本能', '#9ad1ff', 16);
+    log('进入闪避姿态，2回合内闪避所有攻击', 'log-good');
+  // ---- 弓箭手 ----
+  } else if (id === 'aim') {
+    list = nearEnemies(cls.range, false);
+    if (!list.length) { log('射程内没有敌人', 'log-sys'); return; }
+    e = list[0];
+    projFx(p, e); hit(e, 2.4 * pw * cmb, '精准射击');
+  } else if (id === 'multi') {
+    f = p.face || [1, 0];
+    list = lineScan(f, cls.range, true).slice(0, 3);
+    if (!list.length) { log('面前射程内没有敌人', 'log-sys'); return; }
+    list.forEach(function (n) { projFx(p, n); hit(n, 1.4 * pw * cmb, '多重射击'); });
+  } else if (id === 'pierce') {
+    f = p.face || [1, 0];
+    list = lineScan(f, cls.range, false);
+    if (!list.length) { log('面前射程内没有敌人', 'log-sys'); return; }
+    list.forEach(function (n) { projFx(p, n); hit(n, 1.2 * pw * cmb, '穿云箭'); });
+  } else if (id === 'roll') {
+    f = p.face || [1, 0];
+    dest = dashDest(-f[0], -f[1], 2);
+    if (!dest) { log('身后没有落脚点', 'log-sys'); return; }
+    floatText(p.px + TILE / 2, p.py - 6, '后跃', '#3a7d44', 16);
+    p.x = dest.x; p.y = dest.y; arrive();
   }
+  // 施放成功后扣除连击点
+  if (s.cb) { G.combo -= s.cb; log(s.name + ' 消耗 ' + s.cb + ' 点连击点' + (cmb > 1 ? '，伤害+' + Math.round((cmb - 1) * 100) + '%' : ''), 'log-hit'); }
   p.mp -= s.cost;
   G.cd[id] = skillCd(id) + 1;
   endTurn();
@@ -374,10 +588,13 @@ function killEnemy(e) {
   G.enemies.splice(G.enemies.indexOf(e), 1);
   G.kills++;
   var t = ENEMY_TYPES[e.type];
-  log('击败 ' + t.name + '，获得 ' + t.exp + ' 经验', 'log-good');
-  floatText(e.px + TILE / 2, e.py - 10, '+' + t.exp + 'EXP', '#06d6a0', 14);
-  G.player.exp += t.exp;
-  G.player.mp = Math.min(G.player.maxMp, G.player.mp + (e.type === 'boss' ? 10 : 3));
+  var gain = Math.round(t.exp * (1 + 0.2 * (G.buffs.expb || 0)));
+  log('击败 ' + t.name + '，获得 ' + gain + ' 经验', 'log-good');
+  floatText(e.px + TILE / 2, e.py - 10, '+' + gain + 'EXP', '#06d6a0', 14);
+  G.player.exp += gain;
+  // 击杀回蓝：小怪 +3 / 精英 +5 / BOSS +8
+  gainMp(KILL_MP[e.type] || 3, '击杀回蓝');
+  if (e.type !== 'boss') G.player.hp = Math.min(G.player.maxHp, G.player.hp + 2);
   while (G.player.exp >= G.player.need) levelUp();
   if (rnd(10) === 0 && !itemAt(e.x, e.y)) G.floorItems.push({ x: e.x, y: e.y, type: randItem() });
   if (e.type === 'boss' && G.layer >= MAX_LAYER) G.win = true;
@@ -395,7 +612,7 @@ function levelUp() {
   p.need = Math.floor(p.need * 1.5);
   p.maxHp += 6; p.maxMp += 4; p.atk += 1;
   p.hp = Math.min(p.maxHp, p.hp + 15);
-  p.mp = Math.min(p.maxMp, p.mp + 10);
+  p.mp = Math.min(p.maxMp, p.mp + 10); // 升级奖励回蓝（唯一的被动回蓝，另有通关一层 +10）
   G.picks++;
   if (p.level % 2 === 0) { G.tp++; log('获得 1 点天赋点（按 T 打开天赋）', 'log-good'); }
   floatText(p.px + TILE / 2, p.py - 24, 'LEVEL UP!', '#ffd166', 24);
@@ -413,23 +630,29 @@ function usePotion(t) {
 }
 
 // ---------- 升级三选一 / 天赋 ----------
-// 生成三个升级选项：学新技能、强化技能、属性兜底
+// 生成三个升级选项：学新技能、强化技能、属性、roguelike 增益
 function makeOptions() {
   var pool = [], id;
-  var learned = Object.keys(G.skills);
-  for (id in SKILLS) {
-    if (G.skills[id]) { if (G.skills[id] < 3) pool.push({ kind: 'up', id: id }); }
-    else if (learned.length < 4) pool.push({ kind: 'new', id: id });
+  // 学习职业专属技能（需有空闲的已解锁槽位）
+  if (G.slots.length < slotCount()) {
+    CLASS_SKILLS[G.cls].forEach(function (sid) { if (!G.skills[sid]) pool.push({ kind: 'new', id: sid }); });
   }
-  var fill = [{ kind: 'stat', id: 'hp' }, { kind: 'stat', id: 'atk' }, { kind: 'stat', id: 'mp' }];
+  // 强化已学技能
+  for (id in G.skills) if (G.skills[id] < 3) pool.push({ kind: 'up', id: id });
+  // 基础属性
+  pool.push({ kind: 'stat', id: 'hp' }, { kind: 'stat', id: 'atk' }, { kind: 'stat', id: 'mp' });
+  // roguelike 增益
+  ['leech', 'thorns', 'critb', 'expb'].forEach(function (bid) {
+    if ((G.buffs[bid] || 0) < BUFFS[bid].max) pool.push({ kind: 'buff', id: bid });
+  });
   var opts = [];
   while (opts.length < 3 && pool.length) opts.push(pool.splice(rnd(pool.length), 1)[0]);
-  while (opts.length < 3) opts.push(fill.splice(rnd(fill.length), 1)[0]);
   return opts;
 }
 
 function optText(o) {
   if (o.kind === 'stat') return { hp: ['体魄强化', '生命上限+15，并回复15'], atk: ['力量强化', '攻击+3'], mp: ['魔力强化', '蓝量上限+12，并回复12'] }[o.id];
+  if (o.kind === 'buff') { var b = BUFFS[o.id]; return ['增益：' + b.name + ' Lv.' + (G.buffs[o.id] || 0) + '→' + ((G.buffs[o.id] || 0) + 1), b.desc]; }
   var s = SKILLS[o.id];
   if (o.kind === 'new') return ['新技能：' + s.name, '耗蓝' + s.cost + ' · 冷却' + s.cd + ' · ' + s.desc];
   return ['强化：' + s.name + ' Lv.' + G.skills[o.id] + '→' + (G.skills[o.id] + 1), '威力+35%' + (G.skills[o.id] + 1 >= 3 ? '，冷却-1' : '')];
@@ -467,7 +690,8 @@ function choose(i) {
     log(SKILLS[o.id].name + ' 升到 Lv.' + G.skills[o.id], 'log-good');
   } else if (o.id === 'hp') { p.maxHp += 15; p.hp += 15; log('生命上限+15', 'log-good'); }
   else if (o.id === 'atk') { p.atk += 3; log('攻击+3', 'log-good'); }
-  else { p.maxMp += 12; p.mp += 12; log('蓝量上限+12', 'log-good'); }
+  else if (o.id === 'mp') { p.maxMp += 12; p.mp += 12; log('蓝量上限+12', 'log-good'); }
+  else if (o.kind === 'buff') { G.buffs[o.id] = (G.buffs[o.id] || 0) + 1; log('获得增益：' + BUFFS[o.id].name + ' Lv.' + G.buffs[o.id], 'log-good'); }
   G.picks--;
   $('pick').classList.add('hidden');
   modal = '';
@@ -496,6 +720,13 @@ function drawTalent() {
     d.onclick = function () { addTalent(k); };
     box.appendChild(d);
   });
+  // roguelike 增益（只读展示，由升级奖励获得）
+  Object.keys(BUFFS).forEach(function (k) {
+    var b = BUFFS[k], lv = G.buffs[k] || 0, d = document.createElement('div');
+    d.className = 'card buffcard' + (lv >= b.max ? ' full' : '');
+    d.innerHTML = '<b>' + b.name + ' ' + lv + '/' + b.max + '</b><span>' + b.desc + '<br>（升级奖励获得）</span>';
+    box.appendChild(d);
+  });
 }
 
 function addTalent(k) {
@@ -520,7 +751,7 @@ function leaveRoom() {
   G.layer++;
   G.rooms = makeRooms();
   p.hp = Math.min(p.maxHp, p.hp + 20);
-  p.mp = Math.min(p.maxMp, p.mp + 10);
+  p.mp = Math.min(p.maxMp, p.mp + 10); // 通关一层休整回蓝 +10
   G.tp++;
   G.shield = 0;
   G.pendingEnter = true;
@@ -534,12 +765,15 @@ function leaveRoom() {
 function endTurn() {
   var p = G.player;
   G.turn++;
-  // 技能冷却减一；自然回蓝 0.5/回合，天赋每级再+0.5
+  // 技能冷却减一；淬毒回合减一（蓝量无自然回复，回蓝只靠普攻/击杀/蓝瓶/升级）
   for (var k in G.cd) if (G.cd[k] > 0) G.cd[k]--;
-  G.mpAcc += 0.5 + 0.5 * (G.tal.regen || 0);
-  if (G.mpAcc >= 1) { var add = Math.floor(G.mpAcc); G.mpAcc -= add; p.mp = Math.min(p.maxMp, p.mp + add); }
+  if (G.venom > 0) G.venom--;
   if (G.win) { refreshUI(); log('最终BOSS被击败！', 'log-good'); gameOver(true); return; }
   enemyTurn();
+  // 闪避持续的回合数在敌人行动后递减
+  if (G.dodge > 0) G.dodge--;
+  // 荆棘等在敌人回合击杀最终BOSS，同样立即通关
+  if (G.win) { refreshUI(); log('最终BOSS被击败！', 'log-good'); gameOver(true); return; }
   if (p.hp <= 0) { p.hp = 0; refreshUI(); log('你倒下了……', 'log-hurt'); gameOver(false); return; }
   saveNow();
   refreshUI();
@@ -565,18 +799,31 @@ function distMap() {
   return d;
 }
 
-// 敌人行动：相邻则攻击，否则沿最短路靠近
+// 敌人行动：相邻则攻击（闪避可挡、荆棘反伤），否则沿最短路靠近
 function enemyTurn() {
   var d = distMap();
   var p = G.player;
-  G.enemies.forEach(function (e) {
+  G.enemies.slice().forEach(function (e) {
     var dist = d[e.y][e.x];
+    if (G.win) return;
     if (dist === -1) return;
     if (dist === 1) {
+      if (G.dodge > 0) {
+        floatText(p.px + TILE / 2, p.py, '闪避!', '#9ad1ff', 18);
+        log('你闪避了 ' + ENEMY_TYPES[e.type].name + ' 的攻击', 'log-good');
+        return;
+      }
       var dmg = e.atk + rnd(2);
       lunge(e, p.x, p.y);
-      hurtPlayer(dmg);
+      hurtPlayer(dmg, true); // 被敌人命中：连击清零
       log(ENEMY_TYPES[e.type].name + ' 攻击你，造成 ' + dmg + ' 伤害', 'log-hurt');
+      if (G.buffs.thorns && e.hp > 0) {
+        var td = 3 * G.buffs.thorns;
+        e.hp -= td; e.flash = performance.now();
+        floatText(e.px + TILE / 2, e.py, '-' + td, '#9ad1ff', 14);
+        log('荆棘反弹 ' + td + ' 点伤害', 'log-hit');
+        if (e.hp <= 0) killEnemy(e);
+      }
       return;
     }
     for (var i = 0; i < 4; i++) {
@@ -602,38 +849,59 @@ function refreshUI() {
   $('roomDots').innerHTML = dots;
   $('hpFill').style.width = Math.max(0, p.hp / p.maxHp * 100) + '%';
   $('mpFill').style.width = p.mp / p.maxMp * 100 + '%';
+  $('hpGhost').style.width = $('hpFill').style.width;
+  $('mpGhost').style.width = $('mpFill').style.width;
   $('xpFill').style.width = p.exp / p.need * 100 + '%';
   $('hpTxt').textContent = '生命 ' + p.hp + ' / ' + p.maxHp;
   $('mpTxt').textContent = '蓝量 ' + p.mp + ' / ' + p.maxMp;
   $('xpTxt').textContent = '经验 ' + p.exp + ' / ' + p.need;
   $('lvTxt').textContent = 'Lv.' + p.level;
-  $('atkTxt').textContent = '攻击 ' + p.atk + (G.shield > 0 ? ' · 盾 ' + G.shield : '');
+  var buffTxt = '';
+  if (G.dodge > 0) buffTxt += ' · 闪避' + G.dodge;
+  if (G.venom > 0) buffTxt += ' · 淬毒' + G.venom;
+  $('atkTxt').textContent = '攻击 ' + p.atk + ' · 射程 ' + CLASSES[p.cls].range + buffTxt + (G.shield > 0 ? ' · 盾 ' + G.shield : '');
   $('tpBadge').textContent = G.tp > 0 ? '(' + G.tp + ')' : '';
   $('btnTal').className = G.tp > 0 ? 'glow' : '';
-  // 技能栏：4 个固定槽位
+  // 连击点：5 个小方块，点亮表示已有点数
+  var pips = document.querySelectorAll('#combo i');
+  for (var c2 = 0; c2 < pips.length; c2++) pips[c2].className = c2 < G.combo ? 'on' : '';
+  $('comboTxt').textContent = '连击 ' + G.combo + '/' + COMBO_MAX;
+  // 技能栏：4 个槽位，按等级解锁（Lv1/3/5/7）
   var sk = $('skills');
+  var unlocked = slotCount();
   sk.innerHTML = '';
   for (var i = 0; i < 4; i++) {
     var s = document.createElement('div');
     s.className = 'slot skill';
     s.innerHTML = '<em>' + (i + 1) + '</em>';
-    var id = G.slots[i];
-    if (id) {
-      var sd = SKILLS[id], cd = G.cd[id] || 0;
-      if (cd > 0 || p.mp < sd.cost) s.className += ' dim';
-      var c = document.createElement('canvas');
-      c.width = 32; c.height = 32;
-      drawSkillIcon(c.getContext('2d'), id, 32);
-      s.appendChild(c);
-      s.appendChild(document.createTextNode(sd.name + ' Lv.' + G.skills[id]));
-      var info = document.createElement('div');
-      info.className = 'cost';
-      info.textContent = '蓝' + sd.cost;
-      s.appendChild(info);
-      if (cd > 0) { var cdEl = document.createElement('div'); cdEl.className = 'cdnum'; cdEl.textContent = cd; s.appendChild(cdEl); }
-      s.title = sd.desc;
-      s.onclick = (function (n) { return function () { castSkill(n); }; })(i);
-    } else s.appendChild(document.createTextNode('未学习'));
+    if (i >= unlocked) {
+      s.className += ' dim';
+      s.appendChild(document.createTextNode('Lv.' + (i * 2 + 1) + ' 解锁'));
+    } else {
+      var id = G.slots[i];
+      if (id) {
+        var sd = SKILLS[id], cd = G.cd[id] || 0;
+        // 蓝量或连击点不足时置灰
+        if (cd > 0 || p.mp < sd.cost || G.combo < (sd.cb || 0)) s.className += ' dim';
+        else s.className += ' ready';
+        var c = document.createElement('canvas');
+        c.width = 32; c.height = 32;
+        drawSkillIcon(c.getContext('2d'), id, 32);
+        s.appendChild(c);
+        s.appendChild(document.createTextNode(sd.name + ' Lv.' + G.skills[id]));
+        var info = document.createElement('div');
+        info.className = 'cost';
+        info.textContent = '蓝' + sd.cost + (sd.cb ? ' 连' + sd.cb : '');
+        s.appendChild(info);
+        if (cd > 0) {
+          var cdEl = document.createElement('div'); cdEl.className = 'cdnum'; cdEl.textContent = cd; s.appendChild(cdEl);
+          var cdb = document.createElement('div'); cdb.className = 'cdbar';
+          cdb.style.height = Math.min(100, cd / (skillCd(id) + 1) * 100) + '%'; s.appendChild(cdb);
+        }
+        s.title = sd.desc + (sd.cb ? '；消耗 ' + sd.cb + ' 点连击' + (sd.cb >= 2 ? '，每点连击增伤 10%' : '') : '');
+        s.onclick = (function (n) { return function () { castSkill(n); }; })(i);
+      } else s.appendChild(document.createTextNode('升级学习技能'));
+    }
     sk.appendChild(s);
   }
   // 药水栏
@@ -661,15 +929,30 @@ function drawSkillIcon(c, id, s) {
   c.clearRect(0, 0, s, s);
   if (id === 'smash') { r('#8d99ae', 7, 1, 3, 9); r('#dfe9f0', 8, 1, 1, 8); r('#6b4423', 6, 10, 5, 2); r('#4a3018', 8, 12, 1, 3); }
   else if (id === 'nova') { r('#ffd166', 2, 7, 12, 2); r('#ffd166', 7, 2, 2, 12); r('#fff3b0', 4, 4, 8, 8); r('#ef476f', 6, 6, 4, 4); }
-  else if (id === 'bolt') { r('#4cc9f0', 3, 6, 8, 4); r('#caf0f8', 5, 7, 6, 2); r('#4cc9f0', 11, 5, 2, 6); r('#fff', 13, 7, 2, 2); }
-  else if (id === 'heal') { r('#06d6a0', 6, 2, 4, 12); r('#06d6a0', 2, 6, 12, 4); r('#b7f7e1', 7, 3, 2, 10); }
   else if (id === 'shield') { r('#4a6fa5', 3, 2, 10, 8); r('#9ad1ff', 4, 3, 8, 6); r('#4a6fa5', 5, 10, 6, 2); r('#4a6fa5', 7, 12, 2, 2); r('#fff', 6, 4, 2, 3); }
+  else if (id === 'charge') { r('#e63946', 1, 6, 8, 4); r('#e63946', 9, 4, 2, 8); r('#e63946', 11, 5, 2, 6); r('#e63946', 13, 6, 2, 4); r('#fff', 2, 7, 6, 1); }
+  else if (id === 'backstab') { r('#e63946', 7, 1, 2, 1); r('#dfe9f0', 7, 2, 2, 7); r('#c9a24a', 5, 9, 6, 2); r('#4a3018', 7, 11, 2, 3); }
+  else if (id === 'shadow') { r('#2a2438', 4, 3, 8, 10); r('#9d4edd', 6, 6, 2, 2); r('#9d4edd', 9, 6, 2, 2); r('#9d4edd', 1, 5, 1, 6); r('#9d4edd', 14, 5, 1, 6); }
+  else if (id === 'venom') { r('#80ed99', 7, 2, 2, 2); r('#40c46f', 6, 4, 4, 2); r('#40c46f', 5, 6, 6, 4); r('#40c46f', 6, 10, 4, 2); r('#14301f', 7, 7, 2, 3); }
+  else if (id === 'dodge') { r('#9ad1ff', 2, 3, 9, 2); r('#9ad1ff', 5, 7, 9, 2); r('#9ad1ff', 2, 11, 7, 2); r('#fff', 11, 4, 2, 1); r('#fff', 13, 8, 2, 1); }
+  else if (id === 'heal') { r('#ef476f', 6, 2, 4, 12); r('#ef476f', 2, 6, 12, 4); r('#ff9fb2', 7, 3, 2, 10); r('#ff9fb2', 3, 7, 10, 2); r('#fff', 7, 7, 2, 2); }
+  else if (id === 'aim') { r('#e63946', 2, 7, 4, 2); r('#e63946', 10, 7, 4, 2); r('#e63946', 7, 2, 2, 4); r('#e63946', 7, 10, 2, 4); r('#fff', 7, 7, 2, 2); }
+  else if (id === 'multi') { [2, 7, 12].forEach(function (x2) { r('#ffd166', x2, 3, 2, 2); r('#ffd166', x2 + 0.5, 5, 1, 8); r('#c9a24a', x2 + 0.5, 13, 1, 2); }); }
+  else if (id === 'pierce') { r('#4cc9f0', 1, 7, 10, 2); r('#4cc9f0', 11, 5, 2, 6); r('#4cc9f0', 13, 6, 2, 4); r('#caf0f8', 2, 7, 8, 1); }
+  else if (id === 'roll') { r('#3a7d44', 3, 3, 4, 2); r('#3a7d44', 2, 5, 2, 6); r('#3a7d44', 3, 11, 4, 2); r('#3a7d44', 7, 12, 4, 2); r('#3a7d44', 11, 10, 3, 4); r('#9ad1ff', 12, 4, 2, 2); r('#9ad1ff', 14, 8, 2, 2); }
   else { r('#ffd166', 7, 1, 2, 14); r('#ffd166', 1, 7, 14, 2); r('#fff3b0', 6, 6, 4, 4); }
 }
 
 // ---------- 动画辅助 ----------
 function floatText(x, y, txt, color, size) {
   fx.push({ x: x, y: y, txt: txt, color: color, size: size || 18, t: performance.now() });
+}
+// 命中火花：向四周飞散的小方块（不存档）
+function sparks(x, y, color, n) {
+  for (var i = 0; i < n; i++) {
+    var a = Math.random() * 6.28, v = 1 + Math.random() * 2.5;
+    fx.push({ spark: 1, life: 400, t: performance.now(), x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1, color: color });
+  }
 }
 // 攻击冲刺
 function lunge(o, tx, ty) {
@@ -801,8 +1084,10 @@ function drawFloorItem(it, now) {
 
 // 画角色/怪物（带阴影、行走起伏、冲刺、受击变白）
 function drawEntity(e, rows, pal, now, scale, flip, flashColor) {
-  e.px += (e.x * TILE - e.px) * 0.35;
-  e.py += (e.y * TILE - e.py) * 0.35;
+  // 按帧间隔做缓动，帧率不同速度一致
+  var k0 = 1 - Math.pow(0.65, frameDt / 16.7);
+  e.px += (e.x * TILE - e.px) * k0;
+  e.py += (e.y * TILE - e.py) * k0;
   var moving = Math.abs(e.px - e.x * TILE) + Math.abs(e.py - e.y * TILE) > 3;
   var bob = moving ? -Math.abs(Math.sin(now / 60)) * 6 : Math.sin(now / 260 + e.x) * 1.5;
   var ox = 0, oy = 0;
@@ -819,20 +1104,27 @@ function drawEntity(e, rows, pal, now, scale, flip, flashColor) {
 
 function drawHpBar(e) {
   var w = e.type === 'boss' ? 56 : 38, x = e.px + (TILE - w) / 2, y = e.py - (e.type === 'boss' ? 8 : 2);
+  // 残影条缓慢追上当前血量
+  if (e.ghost === undefined || e.ghost < e.hp) e.ghost = e.hp;
+  e.ghost += (e.hp - e.ghost) * 0.06;
   ctx.fillStyle = '#0d0d1a'; ctx.fillRect(x - 2, y - 2, w + 4, 8);
   ctx.fillStyle = '#5a1020'; ctx.fillRect(x, y, w, 4);
+  ctx.fillStyle = '#f5c6a5'; ctx.fillRect(x, y, w * Math.max(0, e.ghost) / e.maxHp, 4);
   ctx.fillStyle = '#ef476f'; ctx.fillRect(x, y, w * Math.max(0, e.hp) / e.maxHp, 4);
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(x, y, w * Math.max(0, e.hp) / e.maxHp, 1);
 }
 
-var vig = null;
+var vig = null, lastT = 0, frameDt = 16.7;
 function render() {
   requestAnimationFrame(render);
   var now = performance.now();
+  frameDt = Math.min(50, now - (lastT || now)); lastT = now;
   ctx.clearRect(0, 0, cv.width, cv.height);
   if (!G || !G.map || !playing && $('game').classList.contains('hidden')) return;
   ctx.fillStyle = '#0d0d1a'; ctx.fillRect(0, 0, cv.width, cv.height);
   ctx.save();
-  if (now - shakeT < 200) ctx.translate(rnd(7) - 3, rnd(7) - 3);
+  // 震屏幅度随时间衰减
+  if (now - shakeT < 220) { var amp = 1 + 4 * (1 - (now - shakeT) / 220); ctx.translate(Math.round((Math.random() - 0.5) * 2 * amp), Math.round((Math.random() - 0.5) * 2 * amp)); }
 
   var x, y;
   for (y = 0; y < MAP_H; y++) {
@@ -856,7 +1148,7 @@ function render() {
     if (e === G.player) {
       if (G.shield > 0) { ctx.strokeStyle = '#9ad1ff'; ctx.lineWidth = 3; ctx.strokeRect(e.px + 5, e.py + 5, TILE - 10, TILE - 10); }
       e.pFlash = G.pFlash;
-      drawEntity(e, SPR_PLAYER, PAL_PLAYER, now, 4, !!e.flip, '#ff6b6b');
+      drawEntity(e, SPR_PLAYER, CLASSES[e.cls].pal, now, 4, !!e.flip, '#ff6b6b');
     } else if (e.type === 'boss') {
       ctx.fillStyle = 'rgba(230,57,70,' + (0.18 + 0.1 * Math.sin(now / 200)) + ')'; ctx.fillRect(e.px - 8, e.py - 8, TILE + 16, TILE + 16);
       drawEntity(e, SPR_BOSS, PAL_BOSS, now, 5, false);
@@ -866,12 +1158,29 @@ function render() {
       drawHpBar(e);
     }
   });
+
+  // 面朝方向指示箭头（攻击键的作用方向）
+  var pf = G.player.face || [1, 0];
+  var fx2 = G.player.x + pf[0], fy2 = G.player.y + pf[1];
+  if (fx2 >= 0 && fy2 >= 0 && fx2 < MAP_W && fy2 < MAP_H) {
+    var cx = fx2 * TILE + TILE / 2, cy = fy2 * TILE + TILE / 2, r = 7;
+    ctx.globalAlpha = 0.3 + 0.15 * Math.sin(now / 300);
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    if (pf[0] === 1) { ctx.moveTo(cx + r, cy); ctx.lineTo(cx - r, cy - r); ctx.lineTo(cx - r, cy + r); }
+    else if (pf[0] === -1) { ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy - r); ctx.lineTo(cx + r, cy + r); }
+    else if (pf[1] === 1) { ctx.moveTo(cx, cy + r); ctx.lineTo(cx - r, cy - r); ctx.lineTo(cx + r, cy - r); }
+    else { ctx.moveTo(cx, cy - r); ctx.lineTo(cx - r, cy + r); ctx.lineTo(cx + r, cy + r); }
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
   ctx.restore();
 
-  // 火把光晕与暗角
+  // 火把光晕（带闪烁）与暗角
   [3, 11].forEach(function (tx) {
+    var fl = 0.24 + 0.06 * Math.sin(now / 110 + tx) + 0.03 * Math.sin(now / 37 + tx * 2);
     var g = ctx.createRadialGradient(tx * TILE + 24, 36, 4, tx * TILE + 24, 36, 150);
-    g.addColorStop(0, 'rgba(255,170,60,.28)'); g.addColorStop(1, 'rgba(255,170,60,0)');
+    g.addColorStop(0, 'rgba(255,170,60,' + fl + ')'); g.addColorStop(1, 'rgba(255,170,60,0)');
     ctx.fillStyle = g; ctx.fillRect(tx * TILE - 130, 0, 310, 200);
   });
   if (!vig) {
@@ -879,16 +1188,38 @@ function render() {
     vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,.6)');
   }
   ctx.fillStyle = vig; ctx.fillRect(0, 0, cv.width, cv.height);
+  // 血量低于 30% 时屏幕边缘红色脉动
+  if (G.player.hp / G.player.maxHp < 0.3) {
+    var lg = ctx.createRadialGradient(360, 264, 220, 360, 264, 450);
+    lg.addColorStop(0, 'rgba(200,20,40,0)'); lg.addColorStop(1, 'rgba(200,20,40,' + (0.2 + 0.12 * Math.sin(now / 250)) + ')');
+    ctx.fillStyle = lg; ctx.fillRect(0, 0, cv.width, cv.height);
+  }
 
-  // 浮动数字
+  // 浮动数字、火花与箭矢特效
   ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.lineJoin = 'round';
-  fx = fx.filter(function (f) { return now - f.t < 900; });
+  fx = fx.filter(function (f) { return now - f.t < (f.life || 900); });
   fx.forEach(function (f) {
-    var u = (now - f.t) / 900;
-    ctx.globalAlpha = 1 - u * u;
+    if (f.spark) {
+      var us = (now - f.t) / f.life;
+      ctx.globalAlpha = 1 - us;
+      ctx.fillStyle = f.color;
+      ctx.fillRect(Math.round(f.x + f.vx * us * 22), Math.round(f.y + f.vy * us * 22 + us * us * 14), 4, 4);
+      ctx.globalAlpha = 1;
+      return;
+    }
+    if (f.proj) {
+      var u = (now - f.t) / f.life;
+      var x = f.x0 + (f.x1 - f.x0) * u, y = f.y0 + (f.y1 - f.y0) * u;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#c9a24a'; ctx.fillRect(x - 4, y - 2, 8, 4);
+      ctx.fillStyle = '#fff3b0'; ctx.fillRect(x - 1, y - 1, 3, 3);
+      return;
+    }
+    var u2 = (now - f.t) / 900;
+    ctx.globalAlpha = 1 - u2 * u2;
     ctx.font = 'bold ' + f.size + 'px "Courier New", monospace';
-    ctx.strokeStyle = '#000'; ctx.strokeText(f.txt, f.x, f.y - 30 * u);
-    ctx.fillStyle = f.color; ctx.fillText(f.txt, f.x, f.y - 30 * u);
+    ctx.strokeStyle = '#000'; ctx.strokeText(f.txt, f.x, f.y - 30 * u2);
+    ctx.fillStyle = f.color; ctx.fillText(f.txt, f.x, f.y - 30 * u2);
   });
   ctx.globalAlpha = 1;
 
@@ -912,16 +1243,21 @@ function render() {
 document.addEventListener('keydown', function (ev) {
   var m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
   var mv = m[ev.key];
+  if (modal === 'cls') {
+    if (ev.key >= '1' && ev.key <= '3') { var ks = Object.keys(CLASSES); pickClass(ks[+ev.key - 1]); }
+    return;
+  }
   if (modal === 'pick') { if (ev.key >= '1' && ev.key <= '3') choose(+ev.key - 1); return; }
   if (ev.key === 't' || ev.key === 'T') { if (modal === 'talent') closeTalent(); else openTalent(); return; }
   if (ev.key === 'Escape' && modal === 'talent') { closeTalent(); return; }
+  if (ev.key === ' ' || ev.key === 'Spacebar' || ev.key === 'j' || ev.key === 'J') { ev.preventDefault(); directionalAttack(); return; }
   if (mv) { ev.preventDefault(); tryMove(mv[0], mv[1]); return; }
   if (ev.key >= '1' && ev.key <= '4') castSkill(+ev.key - 1);
   if (ev.key === 'q' || ev.key === 'Q') usePotion('hp');
   if (ev.key === 'e' || ev.key === 'E') usePotion('mp');
 });
 
-// 点击相邻怪物攻击
+// 点击攻击：上下左右直线上、职业射程内的敌人（中间不能有墙）
 cv.addEventListener('click', function (ev) {
   if (!playing || busy || modal) return;
   var r = cv.getBoundingClientRect();
@@ -929,9 +1265,23 @@ cv.addEventListener('click', function (ev) {
   var y = Math.floor((ev.clientY - r.top) * cv.height / r.height / TILE);
   var e = enemyAt(x, y);
   if (!e) return;
-  var dist = Math.abs(x - G.player.x) + Math.abs(y - G.player.y);
-  if (dist === 1) { G.player.flip = x < G.player.x; attack(e); }
-  else log('目标太远了，需要靠近再攻击', 'log-sys');
+  var p = G.player, cls = CLASSES[p.cls];
+  var dx = x - p.x, dy = y - p.y;
+  var dist = Math.abs(dx) + Math.abs(dy);
+  var inLine = dx === 0 || dy === 0;
+  var blocked = false;
+  if (inLine) {
+    var sx = Math.sign(dx), sy = Math.sign(dy);
+    for (var i = 1; i < dist; i++) if (G.map[p.y + sy * i][p.x + sx * i] === T_WALL) { blocked = true; break; }
+  }
+  if (inLine && !blocked && dist <= cls.range) {
+    p.face = [Math.sign(dx), Math.sign(dy)];
+    if (dx !== 0) p.flip = dx < 0;
+    if (p.cls === 'archer' && dist > 1) projFx(p, e);
+    attack(e);
+  }
+  else if (!inLine || blocked) log('只能攻击上下左右直线上的敌人', 'log-sys');
+  else log('目标超出攻击距离（' + cls.name + ' 射程 ' + cls.range + ' 格）', 'log-sys');
 });
 
 $('btnNew').onclick = function () { if (!busy) newGame(); };
@@ -986,7 +1336,32 @@ function initMenu() {
   var v = c.createRadialGradient(180, 75, 60, 180, 75, 230);
   v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.6)');
   c.fillStyle = v; c.fillRect(0, 0, 360, 150);
+  renderRanking();
 }
 
+// 拉取排行榜并渲染到首页（api.js 已兜错：在线拉服务器、离线读本地榜单）
+function renderRanking() {
+  var box = $('rankList');
+  if (!box) return;
+  CD_API.getRanking().then(function (list) {
+    if (!list || !list.length) {
+      box.innerHTML = '<p class="tip">暂无记录，通关或战败都会自动上榜！</p>';
+      return;
+    }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    var html = '<table class="rankTable"><tr><th>#</th><th>昵称</th><th>职业</th><th>层</th><th>Lv</th><th>击杀</th><th>分数</th></tr>';
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      html += '<tr><td>' + (i + 1) + '</td><td>' + esc(r.name) + '</td><td>' + esc(r.cls || '-') + '</td>'
+        + '<td>' + (r.floor || 0) + '</td><td>' + (r.level || 0) + '</td><td>' + (r.kills || 0) + '</td>'
+        + '<td><b>' + (r.score || 0) + '</b></td></tr>';
+    }
+    box.innerHTML = html + '</table>';
+  });
+}
+
+CD_API.init(); // 健康检查先行：排行榜渲染需要等待 online 标志就绪
 initMenu();
 render();

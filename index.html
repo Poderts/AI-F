@@ -12,6 +12,7 @@
       <h1>代码地下城</h1>
       <p class="sub">CODE DUNGEON · 击败三层 BUG，修复系统</p>
       <canvas id="titleCv" width="360" height="150"></canvas>
+      <input id="playerName" maxlength="12" value="玩家">
       <div class="btns">
         <button id="btnContinue">继续游戏</button>
         <button id="btnNew">新游戏</button>
@@ -22,13 +23,17 @@
         <div class="panel box"><h3>🚪 逐房间推进</h3>
           <p>每层有 4 个房间：战斗、陷阱/战斗、宝箱、BOSS。清空怪物后上方的门开启，走进去进入下一个房间。</p></div>
         <div class="panel box"><h3>⚔ 战斗与敌人</h3>
-          <p>回合制：你行动一步，敌人也行动一步。Bug 虫、报错怪会自动逼近；踩到陷阱会扣血，宝箱可开出药水。</p></div>
-        <div class="panel box"><h3>✨ 升级选技能</h3>
-          <p>升级时三选一：学习新技能或强化已有技能。技能放在下方 4 个固定槽，消耗蓝量并有冷却，普通攻击不耗蓝。</p></div>
+          <p>回合制：你行动一步，敌人也行动一步。Bug 虫、报错怪会自动逼近；踩到陷阱会扣血，宝箱可开出药水。蓝量没有自然回复：普攻命中回蓝 +2，击杀小怪 +3 / 精英 +5 / BOSS +8。</p></div>
+        <div class="panel box"><h3>🛡 选择职业</h3>
+          <p>开局三选一：战士（均衡·射程2）、刺客（高攻高暴击·射程1）、弓箭手（远程·射程4）。每个职业有 4 个专属技能，另有通用的「治疗」可学；攻击沿上下左右直线命中，不必贴身。</p></div>
+        <div class="panel box"><h3>✨ 升级三选一</h3>
+          <p>升级时三选一：学习职业技能、强化技能，或获得吸血、荆棘、会心、洞察等 roguelike 增益。技能槽按等级解锁（Lv1/3/5/7）。普攻命中攒 1 点连击（上限 5），伤害技能消耗 2 点并按连击数增伤（每点 +10%），治疗消耗 3 点；被敌人命中连击清零。</p></div>
         <div class="panel box"><h3>🌟 天赋</h3>
-          <p>偶数级和通关一层获得天赋点，可加点攻击、生命、回蓝、暴击、冷却缩减，自己取舍搭配。</p></div>
+          <p>偶数级和通关一层获得天赋点，可加点攻击、生命、暴击、冷却缩减；升级获得的增益会在天赋面板中展示。</p></div>
         <div class="panel box"><h3>🎮 操作方法</h3>
-          <p>方向键/WASD 移动，撞击或点击相邻怪物攻击；1-4 施放技能；Q 血瓶、E 蓝瓶；T 打开天赋。进度自动存档。</p></div>
+          <p>方向键/WASD 移动并调整面朝方向，空格键/J 朝面朝方向直线攻击，也可点击射程内的敌人；1-4 施放技能；Q 血瓶、E 蓝瓶；T 打开天赋。进度自动存档。</p></div>
+        <div class="panel box" id="rankBox"><h3>🏆 通关排行榜</h3>
+          <div id="rankList"><p class="tip">加载中…</p></div></div>
       </div>
     </div>
   </div>
@@ -38,9 +43,10 @@
     <div id="topbar" class="panel">
       <div id="layerBox"><b id="layerTxt"></b><div id="roomDots"></div></div>
       <div class="bars">
-        <div class="bar hp"><i id="hpFill"></i><span id="hpTxt"></span></div>
-        <div class="bar mp"><i id="mpFill"></i><span id="mpTxt"></span></div>
+        <div class="bar hp"><u id="hpGhost"></u><i id="hpFill"></i><span id="hpTxt"></span></div>
+        <div class="bar mp"><u id="mpGhost"></u><i id="mpFill"></i><span id="mpTxt"></span></div>
         <div class="bar xp"><i id="xpFill"></i><span id="xpTxt"></span></div>
+        <div id="combo"><b>连击</b><i></i><i></i><i></i><i></i><i></i><span id="comboTxt"></span></div>
       </div>
       <div id="stat"><span id="lvTxt"></span><span id="atkTxt"></span></div>
       <button id="btnTal">天赋(T) <b id="tpBadge"></b></button>
@@ -60,6 +66,13 @@
     <h2 id="overTitle"></h2>
     <p id="overMsg"></p>
     <button id="btnAgain"></button>
+  </div>
+
+  <!-- 职业选择 -->
+  <div id="cls" class="screen hidden">
+    <h2>选择你的职业</h2>
+    <div id="clsCards" class="cards"></div>
+    <p class="tip">点击卡片或按 1-3 选择职业</p>
   </div>
 
   <!-- 升级三选一 -->
@@ -82,6 +95,7 @@
 
   <script src="data.js"></script>
   <script src="save.js"></script>
+  <script src="api.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

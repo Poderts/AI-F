@@ -10,7 +10,7 @@ canvas { image-rendering: pixelated; }
 /* 像素风面板边框 */
 .panel {
   background: #25273f;
-  box-shadow: 0 0 0 3px #0d0d1a, inset 0 0 0 3px #4a4e78, inset 0 0 0 5px #15162b;
+  box-shadow: 0 0 0 3px #0d0d1a, inset 0 0 0 3px #4a4e78, inset 0 0 0 5px #15162b, inset 3px 3px 0 3px #6c72a8;
 }
 .ptitle { color: #ffd166; font-size: 14px; padding: 8px 12px 0; letter-spacing: 2px; }
 
@@ -38,6 +38,25 @@ h1 {
 .box { padding: 14px 18px; }
 .box h3 { margin: 0 0 6px; color: #ffd166; font-size: 16px; letter-spacing: 2px; }
 .box p { margin: 0; color: #c5cbe0; font-size: 14px; line-height: 1.8; }
+
+/* 昵称输入与通关排行榜 */
+#playerName {
+  width: 240px; padding: 8px 12px; margin: 22px 0 0;
+  background: #0d0d1a; color: #e8e8f0;
+  border: 0; outline: none;
+  box-shadow: 0 0 0 3px #0d0d1a, inset 0 0 0 3px #4a4e78, inset 0 0 0 5px #15162b;
+  font-family: inherit; font-size: 14px; text-align: center; letter-spacing: 1px;
+}
+#playerName:focus { box-shadow: 0 0 0 3px #0d0d1a, inset 0 0 0 3px #06d6a0, inset 0 0 0 5px #15162b; }
+#rankBox { grid-column: 1 / -1; max-width: 640px; margin: 0 auto; width: 100%; }
+#rankBox h3 { text-align: center; }
+#rankList { max-height: 220px; overflow-y: auto; }
+#rankList .tip { margin-top: 8px; }
+.rankTable { width: 100%; border-collapse: collapse; font-size: 13px; color: #c5cbe0; }
+.rankTable th { color: #ffd166; font-weight: normal; letter-spacing: 1px; }
+.rankTable th, .rankTable td { padding: 5px 6px; text-align: center; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.rankTable tr:last-child td { border-bottom: 0; }
+.rankTable td b { color: #06d6a0; }
 @media (max-width: 600px) { h1 { font-size: 36px; letter-spacing: 4px; } .sub { font-size: 12px; } }
 button {
   font-family: inherit; font-size: 18px; padding: 10px 40px; margin: 7px; letter-spacing: 4px;
@@ -59,12 +78,21 @@ button:disabled { opacity: .35; cursor: not-allowed; transform: none; }
 .dot.done { color: #06d6a0; box-shadow: inset 0 0 0 2px #06d6a0; }
 .bars { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .bar { position: relative; height: 16px; background: #0d0d1a; box-shadow: 0 0 0 2px #0d0d1a, inset 0 0 0 2px #3a3d60; overflow: hidden; }
-.bar i { display: block; height: 100%; width: 100%; transition: width .25s; }
+.bar i { position: relative; display: block; height: 100%; width: 100%; transition: width .15s; box-shadow: inset 0 2px rgba(255,255,255,.35), inset 0 -2px rgba(0,0,0,.3); }
+/* 缓降残影：主条立即变化，残影延迟后慢慢跟上 */
+.bar u { position: absolute; left: 0; top: 0; height: 100%; width: 100%; background: #fff3; transition: width .7s .3s; }
+.bar span { z-index: 1; }
 .bar span { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 16px; text-shadow: 1px 1px #000; }
 .hp i { background: linear-gradient(#ff6b8a, #c9184a); }
 .mp i { background: linear-gradient(#5fd0ff, #1a73b8); }
 .xp i { background: linear-gradient(#ffe38a, #d4a017); }
 .bar.xp { height: 12px; } .bar.xp span { line-height: 12px; font-size: 10px; }
+/* 连击点：MP 条下方 5 个小方块，点亮表示已有点数 */
+#combo { display: flex; gap: 4px; align-items: center; height: 12px; margin-top: 2px; }
+#combo b { color: #ff9f1c; font-size: 10px; letter-spacing: 1px; text-shadow: 1px 1px #000; margin-right: 2px; }
+#combo i { width: 22px; height: 8px; background: #0d0d1a; box-shadow: 0 0 0 2px #0d0d1a, inset 0 0 0 2px #3a3d60; }
+#combo i.on { background: linear-gradient(#ffd166, #ff9f1c); box-shadow: 0 0 0 2px #0d0d1a, inset 0 0 0 2px #fff3b0; }
+#combo #comboTxt { margin-left: 4px; font-size: 10px; color: #c5cbe0; text-shadow: 1px 1px #000; }
 #stat { display: flex; flex-direction: column; gap: 4px; min-width: 120px; font-size: 14px; }
 #topbar button { font-size: 13px; padding: 6px 14px; letter-spacing: 1px; margin: 0; }
 
@@ -74,15 +102,21 @@ button:disabled { opacity: .35; cursor: not-allowed; transform: none; }
 #hud { display: flex; gap: 14px; margin-top: 14px; }
 #skills, #pots { display: flex; gap: 6px; }
 .slot {
-  position: relative; width: 126px; height: 78px; background: #25273f; cursor: pointer; text-align: center; font-size: 12px;
-  box-shadow: 0 0 0 2px #0d0d1a, inset 0 0 0 2px #4a4e78;
+  position: relative; width: 126px; height: 78px; background: linear-gradient(#2e3050, #1d1f36); cursor: pointer; text-align: center; font-size: 12px;
+  box-shadow: 0 0 0 2px #0d0d1a, inset 0 0 0 2px #4a4e78, inset 2px 2px 0 2px #6c72a8, inset -2px -2px 0 2px #15162b;
+  transition: transform .08s, filter .15s;
 }
+.slot:active { transform: translateY(2px); }
+.slot.ready { animation: ready 1.6s infinite; }
+@keyframes ready { 50% { box-shadow: 0 0 0 2px #0d0d1a, inset 0 0 0 2px #ffd166, inset 2px 2px 0 2px #fff3b0, inset -2px -2px 0 2px #a67c00; } }
+.slot.dim canvas { filter: grayscale(1) brightness(.7); }
+.slot .cdbar { position: absolute; left: 0; bottom: 0; width: 100%; background: rgba(0,0,0,.55); }
 .slot.pot { width: 78px; }
 .slot canvas { display: block; margin: 6px auto 2px; width: 32px; height: 32px; }
 .slot em { position: absolute; left: 5px; top: 3px; font-style: normal; color: #ffd166; font-size: 12px; }
 .slot .cost { position: absolute; right: 5px; top: 3px; color: #5fd0ff; font-size: 11px; }
-.slot.dim { opacity: .45; }
-.slot .cdnum { position: absolute; inset: 0; background: rgba(0,0,0,.5); color: #fff; font-size: 28px; line-height: 78px; }
+.slot.dim { filter: saturate(.5) brightness(.75); }
+.slot .cdnum { position: absolute; inset: 0; color: #fff; font-size: 28px; line-height: 78px; text-shadow: 2px 2px #000; }
 .slot:hover { background: #3a3d60; }
 button.glow { animation: flicker 1s infinite; color: #ffd166; }
 #tpBadge { color: #ffd166; }
@@ -94,6 +128,8 @@ button.glow { animation: flicker 1s infinite; color: #ffd166; }
 }
 .card:hover { background: #3a3d60; transform: translateY(-4px); }
 .card.full { opacity: .4; cursor: default; }
+.card.buffcard { cursor: default; }
+.card.buffcard:hover { background: #25273f; transform: none; }
 .card b { display: block; color: #ffd166; margin: 6px 0; }
 .card span { color: #cfd6ea; font-size: 13px; line-height: 1.6; }
 .card em { position: absolute; left: 8px; top: 6px; color: #8d99ae; font-style: normal; }

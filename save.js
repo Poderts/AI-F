@@ -1,7 +1,7 @@
-// 存档模块：使�?localStorage
-var SAVE_KEY = 'code_dungeon_save_v3';
+// 存档模块：使用 localStorage（v5 新增 combo 连击点字段并取消自然回蓝，旧版本存档不再读取）
+var SAVE_KEY = 'code_dungeon_save_v5';
 
-// 保存游戏状�?
+// 保存游戏状态
 function saveGame(state) {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(state));
@@ -20,7 +20,7 @@ function loadGame() {
   }
 }
 
-// 是否有存�?
+// 是否有存档
 function hasSave() {
   return loadGame() !== null;
 }
