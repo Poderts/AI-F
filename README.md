@@ -1,5 +1,7 @@
 # AI-F · 《代码地下城》（Code Dungeon）
 
+在线试玩（GitHub Pages）：<https://poderts.github.io/AI-F/>
+
 当前版本：**v2.0.0**（2026-12-21） · 完整更新记录见 [CHANGELOG.md](CHANGELOG.md)
 
 AI 辅助应用毕设 / 课程设计：一个纯前端、单机的像素复古地牢小游戏。使用 HTML + CSS + 原生 JavaScript，Canvas 2D 绘制，所有画面由代码绘制色块，不依赖任何外部图片或框架。
@@ -52,6 +54,9 @@ AI 辅助应用毕设 / 课程设计：一个纯前端、单机的像素复古�
 4. 如需换端口：`PORT=8080 node server.js`（Windows 用 `set PORT=8080 && node server.js`）。
 
 后端启动后首页左上角会显示在线状态，排行榜和存档自动切换到服务器；未启动则无缝回退本地，不会报错。
+
+**方式三：GitHub Pages 在线版**
+直接访问 <https://poderts.github.io/AI-F/> 即可游玩（仓库 Settings → Pages 已配置为 `main` 分支根目录）。Pages 只托管静态前端，无法运行 `server.js`，排行榜与存档会自动使用浏览器 localStorage 离线模式；需要全服排行榜/云存档时请用方式二在本地启动后端。
 
 ## 后端与接口设计
 
